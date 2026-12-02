@@ -410,7 +410,9 @@ LFC_CUTOFF = 1.0
 FDR_CUTOFF = 0.1
 
 
-def hit_frame(min_reads=MIN_READS, tissues=None):
+def hit_frame(min_reads=MIN_READS, tissues=None,
+              lfc_cutoff=LFC_CUTOFF, fdr_cutoff=FDR_CUTOFF,
+              min_edit=MIN_EDIT):
     """ABE x KO merged on gRNA_id, with one boolean column per
     (arm, tissue, direction) hit call.
 
@@ -428,8 +430,13 @@ def hit_frame(min_reads=MIN_READS, tissues=None):
     abe = pd.read_csv(SG_BASE + 'ABE_LFC_FDR_df.csv')
     ko = pd.read_csv(SG_BASE + 'KO_LFC_FDR.csv')
 
-    abe = abe[(abe['classification'] == 'targeting guide')
-              & (abe['target_base_edit_perc'] >= MIN_EDIT)]
+    # min_edit=None keeps every targeting guide regardless of how well its
+    # ABE sensor edited. The guide is still a real guide -- it just has no
+    # evidence that the base edit was installed, so an absent LFC effect
+    # becomes uninterpretable (no edit vs. edit with no phenotype).
+    abe = abe[abe['classification'] == 'targeting guide']
+    if min_edit is not None:
+        abe = abe[abe['target_base_edit_perc'] >= min_edit]
     m = abe.merge(ko, on='gRNA_id', suffixes=('_ABE', '_KO'))
     m = m[(m['Input_median_ABE'] >= min_reads)
           & (m['Input_median_KO'] >= min_reads)]
@@ -437,15 +444,24 @@ def hit_frame(min_reads=MIN_READS, tissues=None):
     for arm in ('ABE', 'KO'):
         for t in tissues:
             lfc = m[f'LFC_median_{t}_{arm}']
-            m[f'{arm}_{t}_up'] = (lfc >= LFC_CUTOFF) & \
-                                 (m[f'FDR_high_{t}_{arm}'] < FDR_CUTOFF)
-            m[f'{arm}_{t}_dn'] = (lfc <= -LFC_CUTOFF) & \
-                                 (m[f'FDR_low_{t}_{arm}'] < FDR_CUTOFF)
+            # Either cutoff can be switched off: lfc_cutoff=0 keeps any
+            # guide on the correct side of zero, fdr_cutoff=None drops the
+            # significance requirement entirely.
+            up = lfc >= lfc_cutoff if lfc_cutoff else lfc > 0
+            dn = lfc <= -lfc_cutoff if lfc_cutoff else lfc < 0
+            if fdr_cutoff is not None:
+                up = up & (m[f'FDR_high_{t}_{arm}'] < fdr_cutoff)
+                dn = dn & (m[f'FDR_low_{t}_{arm}'] < fdr_cutoff)
+            m[f'{arm}_{t}_up'] = up
+            m[f'{arm}_{t}_dn'] = dn
     # "a hit anywhere in vivo", the summary used by the UpSet and heatmaps
     for arm in ('ABE', 'KO'):
         for d in ('up', 'dn'):
             m[f'{arm}_{d}'] = m[[f'{arm}_{t}_{d}' for t in tissues]].any(axis=1)
     m.attrs['tissues'] = list(tissues)
+    m.attrs['lfc_cutoff'] = lfc_cutoff
+    m.attrs['fdr_cutoff'] = fdr_cutoff
+    m.attrs['min_edit'] = min_edit
     return m
 
 
@@ -532,9 +548,15 @@ def panel_e_upset(m, tag=''):
 
     tis = m.attrs.get('tissues', HIT_TISSUES)
     where = ('' if len(tis) > 1 else f' in {TISSUE_LABEL[tis[0]].lower()}')
+    lc = m.attrs.get('lfc_cutoff', LFC_CUTOFF)
+    fc = m.attrs.get('fdr_cutoff', FDR_CUTOFF)
+    crit = ('|LFC| $\\geq$ ' + f'{lc:g}') if lc else 'sign of LFC only'
+    crit += f', FDR < {fc:g}' if fc is not None else ', no FDR cut'
+    me = m.attrs.get('min_edit', MIN_EDIT)
+    crit += '' if me is not None else ', no sensor cut'
     ax_bar.set_title(
-        f'ABE vs Cas9-NG hit overlap{where}  |  {len(m)} guides, '
-        f'|LFC| $\\geq$ {LFC_CUTOFF:g}, FDR < {FDR_CUTOFF:g}', fontsize=11)
+        f'ABE vs Cas9-NG hit overlap{where}  |  {len(m)} guides, {crit}',
+        fontsize=11)
 
     fig.savefig(OUT + f'KO_e_upset_hits{tag}.pdf', bbox_inches='tight')
     fig.savefig(OUT + f'KO_e_upset_hits{tag}.png', dpi=200,
@@ -865,3 +887,202 @@ if __name__ == '__main__':
         print(f"  divergent '{k}': {len(v)} guides")
 
     print("\nwrote panels to", OUT)
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# g  Volcano per tissue, Cas9-NG (KO) screen only.
+#
+# One row of panels, shared axes. Targeting guides colored by hit call
+# (enriched / depleted / n.s.), control guides drawn on top in red so the
+# empirical null the FDR was built from stays visible.
+# ══════════════════════════════════════════════════════════════════════════
+VOLCANO_TISSUES = ['d15', 'spleen', 'bonemarrow', 'meninges']
+
+
+def panel_g_volcano(min_reads=MIN_READS, min_indel=None, label_n=6,
+                    tag=''):
+    """KO screen volcanoes, one per tissue.
+
+    min_reads  Input_median floor (the KO table's own column).
+    min_indel  optional target_indel_perc floor -- the KO-side sensor cut.
+               None keeps every guide, which is how the hit panels have
+               always been drawn.
+    """
+    ko_all = pd.read_csv(SG_BASE + 'KO_LFC_FDR.csv')
+    # Controls are exempt from the read floor: 34 of the 36 control guides
+    # sit at an input median of ~11 reads, so applying it would erase the
+    # empirical null the FDR was built from and leave 2 red dots.
+    ctrl_df = ko_all[ko_all['classification'] != 'targeting guide']
+    ko = ko_all
+    if min_reads:
+        ko = ko[ko['Input_median'] >= min_reads]
+    if min_indel is not None:
+        ind = pd.read_csv(BASE + 'KO_sensor_indel_table.csv')
+        ko = ko.merge(ind[['gRNA_id', 'target_indel_perc']], on='gRNA_id',
+                      how='left')
+        ko = ko[ko['target_indel_perc'] >= min_indel]
+
+    cosmic_map = cosmic_role_map()
+    ko = ko[ko['classification'] == 'targeting guide']
+
+    fig, axs = plt.subplots(1, len(VOLCANO_TISSUES),
+                            figsize=(3.05 * len(VOLCANO_TISSUES), 3.5),
+                            sharex=True, sharey=True)
+
+    for j, t in enumerate(VOLCANO_TISSUES):
+        ax = axs[j]
+        lfc = ko[f'LFC_median_{t}'].to_numpy(dtype=float)
+        fdr = ko[f'FDR_{t}'].to_numpy(dtype=float)
+        y = -np.log10(np.clip(fdr, 1e-300, None))
+
+        up = (lfc >= LFC_CUTOFF) & (ko[f'FDR_high_{t}'] < FDR_CUTOFF).to_numpy()
+        dn = (lfc <= -LFC_CUTOFF) & (ko[f'FDR_low_{t}'] < FDR_CUTOFF).to_numpy()
+        ns = ~(up | dn)
+
+        ax.scatter(lfc[ns], y[ns], s=9, color='lightgrey', linewidths=0,
+                   alpha=.7, zorder=1)
+        ax.scatter(lfc[dn], y[dn], s=12, color=blues[2],
+                   linewidths=0, alpha=.85, zorder=2)
+        ax.scatter(lfc[up], y[up], s=12, color=reds[2],
+                   linewidths=0, alpha=.85, zorder=2)
+        cl = ctrl_df[f'LFC_median_{t}'].to_numpy(dtype=float)
+        cy = -np.log10(np.clip(ctrl_df[f'FDR_{t}'].to_numpy(dtype=float),
+                               1e-300, None))
+        ax.scatter(cl, cy, s=16, color='#e41a1c',
+                   edgecolors='black', linewidths=.4, zorder=4)
+
+        ax.axhline(-np.log10(FDR_CUTOFF), color='grey', ls='--', lw=.8)
+        for v in (-LFC_CUTOFF, LFC_CUTOFF):
+            ax.axvline(v, color='grey', ls='--', lw=.8)
+
+        # Label both tails: the strongest depleted guides, and the
+        # highest-LFC guides on the enriched side. None of the latter
+        # clear FDR < 0.1 in any tissue (the empirical null sits to the
+        # right of them -- see panel h), so they are labelled as top-LFC
+        # guides, not as hits.
+        srt = np.argsort(lfc)
+        texts = []
+        for i in list(srt[:label_n]) + list(srt[-label_n:]):
+            gh = ko.iloc[i]['gene_name_h']
+            if not isinstance(gh, str):
+                continue
+            role = cosmic_map.get(gh, 'Undefined')
+            texts.append(ax.text(lfc[i], y[i], gh, fontsize=7,
+                                 color=COSMIC_COLORS.get(role, 'tab:grey')))
+        if texts:
+            try:
+                from adjustText import adjust_text
+                adjust_text(texts, ax=ax,
+                            arrowprops=dict(arrowstyle='-', color='black',
+                                            lw=.4))
+            except Exception:
+                pass
+
+        ax.set_title(f'{TISSUE_LABEL[t]}\n'
+                     f'{int(dn.sum())} depleted, '
+                     f'{int(up.sum())} enriched', fontsize=11)
+        ax.set_xlabel('median LFC', fontsize=11)
+        if j == 0:
+            ax.set_ylabel('$-$log$_{10}$ FDR', fontsize=11)
+        ax.spines[['top', 'right']].set_visible(False)
+        ax.tick_params(axis='both', which='major', labelsize=9)
+
+    handles = [
+        Patch(facecolor=reds[2], label=f'Enriched (FDR < {FDR_CUTOFF:g})'),
+        Patch(facecolor=blues[2], label=f'Depleted (FDR < {FDR_CUTOFF:g})'),
+        Patch(facecolor='lightgrey', label='Not significant'),
+        Patch(facecolor='#e41a1c', edgecolor='black',
+              label='Control guides')]
+    axs[-1].legend(handles=handles, loc='upper left',
+                   bbox_to_anchor=(1.02, 1), fontsize=8, frameon=False)
+
+    fig.tight_layout()
+    fig.savefig(OUT + f'KO_g_volcano_by_tissue{tag}.png', dpi=300,
+                bbox_inches='tight')
+    fig.savefig(OUT + f'KO_g_volcano_by_tissue{tag}.pdf', bbox_inches='tight')
+    plt.close(fig)
+    print(f'  wrote KO_g_volcano_by_tissue{tag}  ({len(ko)} guides)')
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# h  LFC distribution: empirical null (control guides) vs targeting guides.
+#
+# This is the diagnostic for why the KO screen calls zero enriched hits.
+# The FDR is built from the control guides' LFC distribution, but 34 of
+# the 36 controls sit at an input median of ~11 reads, and low-depth
+# guides have systematically positive LFC. The null therefore sits to the
+# RIGHT of the targeting distribution, and no real guide can beat it.
+#
+# Each panel splits both populations by read depth to show that the shift
+# tracks depth, not guide identity.
+# ══════════════════════════════════════════════════════════════════════════
+def panel_h_null_vs_targeting(tissues=None, tag=''):
+    tissues = VOLCANO_TISSUES if tissues is None else list(tissues)
+    ko = pd.read_csv(SG_BASE + 'KO_LFC_FDR.csv')
+    tg = ko['classification'] == 'targeting guide'
+    deep = ko['Input_median'] >= MIN_READS
+
+    groups = [
+        ('Targeting\n(depth $\\geq$ 100)', tg & deep,  blues[4], '-'),
+        ('Targeting\n(depth < 100)',       tg & ~deep, blues[2], '--'),
+        ('Control / null\n(depth $\\geq$ 100)', ~tg & deep,  '#7f1416', '-'),
+        ('Control / null\n(depth < 100)',       ~tg & ~deep, '#e41a1c', '--'),
+    ]
+
+    fig, axs = plt.subplots(1, len(tissues),
+                            figsize=(3.05 * len(tissues), 3.4),
+                            sharex=True, sharey=True)
+    axs = np.atleast_1d(axs)
+
+    for j, t in enumerate(tissues):
+        ax = axs[j]
+        col = f'LFC_median_{t}'
+        for label, mask, color, ls in groups:
+            v = ko.loc[mask, col].dropna().to_numpy(dtype=float)
+            if len(v) < 2:
+                continue
+            # A KDE over a handful of points is a kernel width, not a
+            # distribution, so below n=10 draw the points themselves.
+            if len(v) >= 10:
+                sns.kdeplot(x=v, ax=ax, color=color, linestyle=ls,
+                            linewidth=1.6, fill=False,
+                            label=f'{label}  n={len(v)}')
+            else:
+                ax.plot(v, np.full(len(v), .012), 'v', color=color,
+                        markersize=5, markeredgecolor='black',
+                        markeredgewidth=.4, linestyle='none',
+                        label=f'{label}  n={len(v)}')
+        ax.axvline(0, color='black', ls='--', lw=.8)
+        ax.set_title(TISSUE_LABEL[t], fontsize=11)
+        ax.set_xlabel('median LFC', fontsize=11)
+        ax.set_ylabel('Density' if j == 0 else '', fontsize=11)
+        ax.set_xlim(-12, 10)
+        ax.spines[['top', 'right']].set_visible(False)
+        ax.tick_params(axis='both', which='major', labelsize=9)
+        if j:
+            ax.legend_.remove() if ax.legend_ else None
+
+    h, l = axs[0].get_legend_handles_labels()
+    for a in axs:
+        if a.legend_:
+            a.legend_.remove()
+    fig.legend(h, l, loc='upper left', bbox_to_anchor=(.995, .95),
+               fontsize=8, frameon=False)
+
+    fig.tight_layout()
+    fig.savefig(OUT + f'KO_h_null_vs_targeting{tag}.png', dpi=300,
+                bbox_inches='tight')
+    fig.savefig(OUT + f'KO_h_null_vs_targeting{tag}.pdf', bbox_inches='tight')
+    plt.close(fig)
+
+    # the numbers behind the picture
+    print(f'  wrote KO_h_null_vs_targeting{tag}')
+    for t in tissues:
+        col = f'LFC_median_{t}'
+        bits = []
+        for label, mask, _c, _ls in groups:
+            v = ko.loc[mask, col].dropna()
+            bits.append(f"{label.splitlines()[0]}"
+                        f"{'+' if 'geq' in label else '-'}"
+                        f"={v.median():.2f}")
+        print(f"    {t:11s} median LFC  " + '  '.join(bits))
