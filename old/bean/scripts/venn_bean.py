@@ -21,7 +21,7 @@ import pandas as pd
 import seaborn as sns
 from matplotlib_venn import venn3
 
-from bean_calls import bean_table
+from old.bean.scripts.bean_calls import bean_table
 from calls import EMP, TITLES, CTRL, REPO
 
 INPUT100 = "--input100" in sys.argv

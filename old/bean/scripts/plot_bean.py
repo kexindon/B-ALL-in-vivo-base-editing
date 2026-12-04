@@ -19,7 +19,7 @@ import numpy as np
 import seaborn as sns
 from scipy.stats import norm
 
-from bean_calls import bean_table, BEAN_MU, BEAN_Z, Z_THRESH
+from old.bean.scripts.bean_calls import bean_table, BEAN_MU, BEAN_Z, Z_THRESH
 from calls import EMP, TITLES, CTRL, REPO
 
 INPUT100 = "--input100" in sys.argv

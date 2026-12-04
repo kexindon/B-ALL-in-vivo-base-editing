@@ -19,7 +19,7 @@ import numpy as np
 import pandas as pd
 from scipy.stats import norm
 
-from bean_calls import bean_table, BEAN_Z, Z_THRESH
+from old.bean.scripts.bean_calls import bean_table, BEAN_Z, Z_THRESH
 from calls import EMP, TITLES, CTRL, REPO, FDR, LFC
 
 INPUT100 = "--input100" in sys.argv
