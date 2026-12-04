@@ -1,0 +1,23 @@
+label,v1_region_bm,v1_region_d15,v1_region_spleen,v2_region_bm,v2_region_d15,v2_region_spleen,n_green,n_ambiguous,n_floor_fail
+Daxx N274S,putative,putative,putative,putative,putative,putative,4,0,0
+Idh2 R172G,putative,other,putative,putative,other,putative,4,0,0
+Pik3ca C378R,putative,other,putative,putative,other,putative,4,0,0
+Ptprt N470S,putative,putative,putative,putative,other,putative,4,0,0
+Rbm10 M655V,putative,ambiguous,putative,putative,other,putative,4,0,0
+Dnmt3a M797V,ambiguous,putative,putative,putative,ambiguous,putative,3,1,0
+Foxa1 Y259C,putative,other,putative,ambiguous,other,putative,3,1,0
+Syk N451S,ambiguous,putative,putative,putative,putative,putative,3,1,0
+Etv6 Y350C,putative,other,other,putative,putative,putative,3,0,1
+Keap1 Y33H,putative,putative,putative,putative,putative,other,3,0,1
+Kmt2d M3726V,other,ambiguous,putative,putative,other,putative,3,0,1
+Mtor Y1974H,putative,putative,putative,putative,other,other,3,0,1
+Nfe2 Q286R,putative,putative,putative,other,ambiguous,putative,3,0,1
+Nsd1 T2030A,putative,other,other,putative,other,putative,3,0,1
+Ep300 H350R,putative,other,other,putative,putative,ambiguous,2,1,1
+Keap1 H311R,putative,putative,ambiguous,putative,putative,other,2,1,1
+Arid5b K1026E,other,putative,other,putative,putative,putative,2,0,2
+Dnmt3a K822R,other,putative,other,putative,putative,putative,2,0,2
+Erbb3 Q807R,other,other,putative,other,ambiguous,putative,2,0,2
+Pik3r3 D11G,putative,putative,other,putative,other,other,2,0,2
+Smo I160V,putative,other,other,putative,other,other,2,0,2
+Erbb3 H228R,putative,putative,other,other,putative,other,1,0,3
